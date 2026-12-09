@@ -1334,8 +1334,7 @@ tr.mp10-mio td{background:#f3faf8}
 <div class="f"><label for="corpInvVig">Vigencia</label><select id="corpInvVig" disabled title="Política institucional: las invitaciones vencen a los 7 días"><option value="7" selected>7 días</option></select></div>
 </div>
 <div class="corp2-opts"><p class="note" style="margin:0">Se genera un enlace para <b>todos</b> los alumnos elegibles, tengan o no teléfono o correo. En el archivo, la columna «Contacto» indica el medio disponible de cada alumno.</p>
-<label><input type="checkbox" id="corpInvRegen"/> Migrar invitaciones históricas sin enlace recuperable (revoca solo esas invitaciones)</label>
-<input type="text" id="corpInvMotivo" class="hidden" maxlength="300" placeholder="Motivo de la regeneración (obligatorio, mínimo 10 caracteres)"/></div>
+</div>
 <div class="corp2-acc"><button class="btn ghost" id="corpInvPrevia" type="button">Calcular vista previa</button><button class="btn" id="corpInvGenerar" type="button" disabled>Generar y descargar</button><button class="btn ghost" id="corpInvLista" type="button" disabled hidden>Descargar listado sin enlaces</button></div>
 <div class="corp2-kpis hidden" id="corpInvKpis"></div>
 <div class="prog"><i id="corpInvBar"></i></div><div class="msg" id="corpInvMsg" role="status" aria-live="polite"></div>
@@ -1768,6 +1767,11 @@ function recargar(refrescarFiltros){
 /* ---------- Lectura de archivos ---------- */
 async function leerLibro(file){
   const buf = await file.arrayBuffer();
+  if (/\.csv$/i.test(file.name)) {
+    let txt; try { txt = new TextDecoder('utf-8', {fatal:true}).decode(buf); }
+    catch (_) { txt = new TextDecoder('windows-1252').decode(buf); }
+    return XLSX.read(txt, {type:'string', raw:true});
+  }
   const head = new TextDecoder('latin1').decode(buf.slice(0, 200)).trim().toLowerCase();
   if (head.startsWith('<')) {                       // .xls de Salesforce = tabla HTML en ISO-8859-1
     let txt = new TextDecoder('utf-8', {fatal:false}).decode(buf);
@@ -1848,7 +1852,7 @@ async function corpInvocar(cuerpo){
     if (ctx) { let c = null; try { c = await ctx.clone().json(); } catch(_) { try { c = await ctx.clone().text(); } catch(__) {} }
       if (ctx.status) detalle = `HTTP ${ctx.status}: ` + detalle;
       if (c) { const m = typeof c === 'string' ? c : (c.error || c.message || JSON.stringify(c)); detalle = String(m).slice(0, 500); if (c?.parcial) error.parcial = c.parcial; } }
-    if (/Failed to send|NetworkError|Failed to fetch|404|not found/i.test(detalle)) detalle = `El servicio ${CORP_LID_FUNCION} no respondió: la función aún no está desplegada en el proyecto del monitor (Supabase → Edge Functions) o su nombre no coincide. No se escribió nada.`;
+    if (/Failed to send|NetworkError|Failed to fetch|404|not found/i.test(detalle)) detalle = `El servicio ${CORP_LID_FUNCION} no respondió. Revisa conexión, despliegue y logs; si estabas cargando, verifica los lotes aplicados antes de reintentar.`;
     const e = new Error(detalle); e.parcial = error.parcial || null; throw e;
   }
   if (!data?.ok) { const e = new Error(data?.error || 'Respuesta inválida del servicio.'); e.parcial = data?.parcial || null; throw e; }
@@ -1865,7 +1869,8 @@ function corpMapearFila(r){
     email: pick(r,'Email de la Universidad'), estatus: pick(r,'Estatus de Alumno'), periodo: pick(r,'Periodo: Nombre de plazo'),
     fecha_inicio: fecha(pick(r,'Programa 1: Fecha de Inicio')), nivel: pick(r,'Nivel'),
     carrera: pick(r,'Programa 1: Curso: Nombre del curso'), turno: pick(r,'Turno') || null, modalidad: pick(r,'Modalidad'),
-    telefono: pick(r,'Contacto: Teléfono móvil','Teléfono móvil','Móvil','Celular','Contacto: Teléfono','Teléfono'),
+    telefono: pick(r,'Contacto: Celular','Contacto: Teléfono móvil','Teléfono móvil','Móvil','Celular','Contacto: Teléfono','Teléfono').replace(/[^0-9]/g,''),
+    oportunidad_recompra: pick(r,'Oportunidad de Recompra'),
     tipo_ingreso: pick(r,'Tipo de ingreso','Tipo de Alumno','Tipo alumno') };
 }
 function corpValidar(raw, ciclo){
@@ -1909,7 +1914,7 @@ function corpPintarValidacion(){
       <div class="tw"><table><thead><tr><th>Marca</th><th class="num">Filas</th></tr></thead><tbody>${v.marcas.map(([m, n]) => `<tr><td>${esc(m)}</td><td class="num">${fmt(n)}</td></tr>`).join('')}</tbody></table></div>
       ${s ? `<p class="note">Lottus ID · existentes con fotografía: <b>${fmt(s.existentes_con_fotografia)}</b> (su fotografía no se toca) · campos vacíos que se completarán: ${fmt(s.campos_completados)} · campos que se actualizarán: ${fmt(s.campos_actualizados)} · sin cambio: ${fmt(s.sin_cambio)}.</p>${s.otro_periodo || s.inactivos_omitidos || s.marca_no_reconocida ? `<ul class="corp2-alert">${s.otro_periodo ? `<li>${fmt(s.otro_periodo)} matrícula(s) ya existen en otro periodo: no se modifican</li>` : ''}${s.inactivos_omitidos ? `<li>${fmt(s.inactivos_omitidos)} con estatus inactivo en Salesforce: no se dan de alta</li>` : ''}${s.marca_no_reconocida ? `<li>${fmt(s.marca_no_reconocida)} con marca distinta de UTC, ULA, UANE o UTEG: no se dan de alta (el portal no tendría aviso de privacidad)</li>` : ''}</ul>` : ''}` : ''}
       ${corpPad.errServidor ? `<p class="msg err">No se pudo comparar con Lottus ID: ${esc(corpPad.errServidor)}</p>` : ''}
-      <p class="note">${enero ? 'Altas nuevas con periodo 2027-01 y estatus elegible. En alumnos existentes no se cambian matrícula, periodo ni estatus; solo se completan campos vacíos y se actualizan plantel, marca, teléfono, correo e ID de oportunidad. Las fotografías nunca se tocan.' : 'Mismo proceso de siempre: actualiza asistencia_2026 por ID de oportunidad y recalcula con fn_refrescar. No escribe asistencia confirmada en Salesforce.'}</p>
+      <p class="note">${enero ? 'Altas nuevas con periodo 2027-01 y estatus elegible. En alumnos existentes no se cambian matrícula, periodo ni estatus; se actualizan los contactos y datos académicos de Salesforce con valores no vacíos, además de plantel y marca. Las fotografías nunca se tocan.' : 'Mismo proceso de siempre: actualiza asistencia_2026 por ID de oportunidad y recalcula con fn_refrescar. No escribe asistencia confirmada en Salesforce.'}</p>
     </div></details>`;
   p.classList.remove('hidden');
   $('#corpPadFuera')?.addEventListener('change', e => { corpPad.incluirFuera = e.target.checked; corpPad.servidor = null; corpPintarValidacion(); corpSimularEnero(); });
@@ -1917,7 +1922,7 @@ function corpPintarValidacion(){
   $('#corpPadCargar').textContent = enero ? `Enviar ${fmt(aCargar)} alumnos a Lottus ID` : `Cargar ${fmt(aCargar)} oportunidades al Monitor`;
 }
 const corpFilasEnero = () => corpPad.validacion.filas.filter(f => !f._fuera || corpPad.incluirFuera)
-  .map(({ _fuera, asistio, periodo, ...f }) => f);
+  .map(({ _fuera, asistio, periodo, ...f }) => ({...f, id_oportunidad:f.id_oportunidad===f.matricula?null:f.id_oportunidad, asistio_sf:asistio, codigo_periodo_sf:periodo, estatus_salesforce:f.estatus}));
 async function corpSimularEnero(){
   if (!corpPad || corpPad.ciclo !== '2027-01') return;
   const filas = corpFilasEnero(), tot = { nuevos:0, actualizados:0, sin_cambio:0, campos_completados:0, campos_actualizados:0, existentes_con_fotografia:0, otro_periodo:0, inactivos_omitidos:0, marca_no_reconocida:0 };
@@ -1962,26 +1967,27 @@ async function corpCargar(){
     await corpAdminVerificado();
     if (!enero) {
       // Proceso original de septiembre, sin cambios: subir() + refrescar() sobre asistencia_2026.
-      const rows = corpPad.validacion.filas.map(({ _fuera, telefono, tipo_ingreso, ...f }) => f);
+      const rows = corpPad.validacion.filas.map(({ _fuera, telefono, tipo_ingreso, oportunidad_recompra, ...f }) => f);
       const cargadas = await subir('asistencia_2026', rows, 'id_oportunidad', false, bar, msg);
       await refrescar(msg);
       resumen = { 'Oportunidades cargadas o actualizadas':cargadas, 'Destino':'Monitor · asistencia_2026', 'Recalculo':'fn_refrescar completado' };
       msg.textContent = `${fmt(cargadas)} oportunidades cargadas o actualizadas en el Monitor.`;
       tablas[1].load(); cargarEspacio(); recargar(true);
     } else {
-      const filasE = corpFilasEnero(), tot = { nuevos:0, actualizados:0, sin_cambio:0, academico_escrito:0, existentes_con_fotografia:0, otro_periodo:0, inactivos_omitidos:0, marca_no_reconocida:0 };
-      for (let i = 0; i < filasE.length; i += 1000) {
-        const r = await corpInvocar({ accion:'padron_importar', periodo:'2027-01', filas:filasE.slice(i, i + 1000) });
+      const filasE = corpFilasEnero(), tot = { nuevos:0, actualizados:0, sin_cambio:0, campos_completados:0, campos_actualizados:0, academico_escrito:0, existentes_con_fotografia:0, otro_periodo:0, inactivos_omitidos:0, marca_no_reconocida:0 };
+      for (let i = 0; i < filasE.length; i += 100) {
+        const r = await corpInvocar({ accion:'padron_importar', periodo:'2027-01', filas:filasE.slice(i, i + 100) });
         for (const k in tot) tot[k] += Number(r.resumen[k]) || 0;
-        const hecho = Math.min(filasE.length, i + 1000);
+        const hecho = Math.min(filasE.length, i + 100);
         bar.style.width = (hecho / filasE.length * 100).toFixed(1) + '%'; msg.textContent = `Enviando a Lottus ID… ${fmt(hecho)} / ${fmt(filasE.length)}`;
       }
       resumen = { 'Alumnos nuevos':tot.nuevos, 'Alumnos con datos actualizados':tot.actualizados, 'Sin cambios':tot.sin_cambio,
-        'Registros académicos 2027-01':tot.academico_escrito, 'Existentes con fotografía (intactos)':tot.existentes_con_fotografia, 'Existentes en otro periodo (sin cambios)':tot.otro_periodo, 'Omitidos por estatus inactivo':tot.inactivos_omitidos, 'Omitidos por marca no reconocida':tot.marca_no_reconocida, 'Destino':'Lottus ID · padrón enero 2027' };
+        'Campos completados':tot.campos_completados, 'Campos actualizados':tot.campos_actualizados, 'Registros académicos 2027-01':tot.academico_escrito, 'Existentes con fotografía (intactos)':tot.existentes_con_fotografia, 'Existentes en otro periodo (sin cambios)':tot.otro_periodo, 'Omitidos por estatus inactivo':tot.inactivos_omitidos, 'Omitidos por marca no reconocida':tot.marca_no_reconocida, 'Destino':'Lottus ID · padrón enero 2027' };
       msg.textContent = `Padrón de enero 2027 actualizado en Lottus ID: ${fmt(tot.nuevos)} nuevos, ${fmt(tot.actualizados)} con cambios.`;
       if (typeof niEneroDatos !== 'undefined') niEneroDatos = null;   // Ingreso y Recompra se reconsulta al abrirse
     }
     bar.style.width = '100%';
+    void actualizarCorteFuente(true).catch(e => console.warn('Estado Salesforce:', e));
   } catch(e) {
     msg.className = 'msg err';
     msg.textContent = 'La carga se detuvo: ' + e.message + (enero ? ' Los lotes anteriores ya quedaron aplicados; reintentar es seguro (no duplica alumnos).' : '');
@@ -2030,7 +2036,6 @@ function corpInvXlsx(filasX, nombre){
 }
 function corpInvPintar(){
   const r = corpInvPrevia?.resumen, k = $('#corpInvKpis'); if (!r) return;
-  const regen = $('#corpInvRegen').checked;
   k.innerHTML = `<div><b>${fmt(r.elegibles)}</b><small>Total elegible (sin fotografía válida)</small></div>
     <div><b>${fmt(r.sin_telefono ?? r.sin_contacto)}</b><small>Sin teléfono${r.sin_contacto != null ? ` · ${fmt(r.sin_contacto)} sin ningún contacto` : ''}</small></div>
     <div><b>${fmt(r.con_vigente)}</b><small>Con invitación vigente</small></div>
@@ -2042,7 +2047,7 @@ function corpInvPintar(){
     <p class="note">Vista previa del ${esc(new Date(corpInvPrevia.generado_en).toLocaleString('es-MX', { timeZone:'America/Mexico_City' }))}. Si pasa tiempo antes de generar, el servidor vuelve a calcular la elegibilidad al ejecutar.</p>`;
   $('#corpInvDet').classList.remove('hidden');
   const g = $('#corpInvGenerar');
-  g.disabled = !r.elegibles || (regen && $('#corpInvMotivo').value.trim().length < 10);
+  g.disabled = !r.elegibles;
   g.textContent = `Generar base de comunicaciones (${fmt(r.elegibles)})`;
   $('#corpInvLista').disabled = false;
 }
@@ -2064,17 +2069,16 @@ async function corpInvCalcular(){
 }
 async function corpInvGenerar(){
   const r = corpInvPrevia?.resumen; if (!r) return;
-  const regen = $('#corpInvRegen').checked, motivo = $('#corpInvMotivo').value.trim(), f = corpInvFiltros();
+  const f = corpInvFiltros();
   const vig = Number($('#corpInvVig').value), omitir = false, msg = $('#corpInvMsg'), bar = $('#corpInvBar'), b = $('#corpInvGenerar');
-  if (regen && motivo.length < 10) { msg.className = 'msg err'; msg.textContent = 'Escribe el motivo de la regeneración (mínimo 10 caracteres).'; return; }
   const alcance = `${f.marca || 'todas las marcas'}${f.plantel ? ' · ' + f.plantel : ''}`;
-  if (!confirm(`Generar base de comunicaciones de enero 2027 para ${alcance}, vigencia ${vig} días. Se incluyen todos los alumnos elegibles, con o sin teléfono.\n\n${regen ? 'Solo las invitaciones históricas sin token cifrado se revocarán; sus enlaces anteriores dejarán de funcionar.\n\n' : ''}Los enlaces vigentes recuperables se conservan. Se generan los nuevos y vencidos. ¿Continuar?`)) return;
+  if (!confirm(`Generar base de comunicaciones de enero 2027 para ${alcance}, vigencia ${vig} días. Se incluyen todos los alumnos elegibles, con o sin teléfono.\n\nLos enlaces vigentes recuperables se conservan. Se generan los nuevos y vencidos. ¿Continuar?`)) return;
   b.disabled = true; $('#corpInvPrevia').disabled = true; msg.className = 'msg'; bar.style.width = '35%';
   msg.textContent = 'Generando invitaciones en Lottus ID… no cierres esta ventana.';
   const nombre = `invitaciones_enero2027_${(f.marca || 'todas').replace(/[^A-Za-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}.xlsx`;
   try {
     await corpAdminVerificado();
-    const res = await corpInvocar({ accion:'invitaciones_generar', ...f, vigencia_dias:vig, omitir_sin_contacto:omitir, regenerar_vigentes:regen, motivo, solicitud_id:crypto.randomUUID() });
+    const res = await corpInvocar({ accion:'invitaciones_generar', ...f, vigencia_dias:vig, omitir_sin_contacto:omitir, regenerar_vigentes:false, solicitud_id:crypto.randomUUID() });
     bar.style.width = '100%';
     const enriquecido = await corpInvEnriquecer(res.filas || [], f);
     corpInvArchivo = { filas:enriquecido.filas, nombre }; if(enriquecido.filas.length) corpInvXlsx(enriquecido.filas, nombre);
@@ -2082,8 +2086,8 @@ async function corpInvGenerar(){
     msg.textContent = `${fmt(res.creadas)} creadas · ${fmt(res.reutilizadas||0)} reutilizadas · ${fmt(enriquecido.filas.length)} filas con enlace. ${res.recortados ? `Quedan ${fmt(res.recortados)} por límite de operación; vuelve a generar.` : ''}`;
     $('#corpInvResB').innerHTML = `<div class="tw"><table><tbody>
       <tr><td>Operación</td><td class="num">${esc(res.operacion_id)}</td></tr><tr><td>Invitaciones creadas</td><td class="num"><b>${fmt(res.creadas)}</b></td></tr>
-      <tr><td>Revocadas por regeneración</td><td class="num">${fmt(res.revocadas)}</td></tr><tr><td>Vencidas cerradas</td><td class="num">${fmt(res.vencidas_cerradas)}</td></tr>
-      <tr><td>Pendientes por límite de la operación</td><td class="num">${fmt(res.recortados)}</td></tr><tr><td>Vencen</td><td class="num">${esc(new Date(res.vence_en).toLocaleString('es-MX', { timeZone:'America/Mexico_City' }))}</td></tr></tbody></table></div>
+      <tr><td>Enlaces vigentes reutilizados</td><td class="num">${fmt(res.reutilizadas||0)}</td></tr><tr><td>Vencidas cerradas</td><td class="num">${fmt(res.vencidas_cerradas)}</td></tr>
+      <tr><td>Pendientes por límite de la operación</td><td class="num">${fmt(res.recortados)}</td></tr><tr><td>Vigencia</td><td class="num">Ver vencimiento individual en Excel</td></tr></tbody></table></div>
       <p class="note">El archivo contiene únicamente alumnos pendientes con enlaces generados y vigentes. Guarda el Excel para reutilizar los enlaces hasta su vencimiento. Los enlaces vigentes se conservan cifrados en el servidor; resguarda el Excel y compártelo solo por canales institucionales.</p>
       <button class="btn ghost sm" type="button" id="corpInvRedes">Volver a descargar el archivo de esta sesión</button>`;
     $('#corpInvRes').classList.remove('hidden'); $('#corpInvRes').open = true;
@@ -2115,7 +2119,6 @@ async function corpInvGenerar(){
       };
     }
 
-    $('#corpInvRegen').checked = false; $('#corpInvMotivo').value = ''; $('#corpInvMotivo').classList.add('hidden');
     await corpInvCalcular();
   } catch(e) {
     bar.style.width = '0'; msg.className = 'msg err';
@@ -2139,8 +2142,6 @@ async function corpInvListado(){
 $('#corpInvPrevia').onclick = corpInvCalcular;
 $('#corpInvGenerar').onclick = corpInvGenerar;
 $('#corpInvLista').onclick = corpInvListado;
-$('#corpInvRegen').onchange = e => { $('#corpInvMotivo').classList.toggle('hidden', !e.target.checked); corpInvPintar(); };
-$('#corpInvMotivo').oninput = corpInvPintar;
 ['#corpInvMarca','#corpInvPlantel'].forEach(s => $(s).onchange = () => { if (s === '#corpInvMarca') $('#corpInvPlantel').value = ''; corpInvPrevia = null; $('#corpInvGenerar').disabled = true; corpInvCalcular(); });
 
 /* ---------- Espacio usado ---------- */
@@ -4151,10 +4152,11 @@ let fuentesConsultadas = 0, fuentesPr = null, saludOffBadge = null;
 const esPermiso = e => /permission|denied|42501|not allowed|rls/i.test(String(e?.message || '') + ' ' + (e?.code || ''));
 async function consultarFuentes(){
   const seguro = q => q.then(r => r, e => ({ error:e }));
-  const [c, l, s] = await Promise.all([
+  const [c, l, s, eneroSF] = await Promise.all([
     seguro(alcanceRestringido()?sb.rpc('monitor_cortes_estado').then(({data,error})=>({data:Array.isArray(data)?data:[],error})):sb.from('monitor_cortes').select('seccion,actualizado_en')),
     seguro(consultaUltimaLecturaDia('fecha,ultima_lectura')),
-    seguro(sb.from('asistencia_2026').select('cargado_en').order('cargado_en',{ascending:false}).limit(1))
+    seguro(sb.from('asistencia_2026').select('cargado_en').not('cargado_en','is',null).order('cargado_en',{ascending:false}).limit(1)),
+    monitorRole === 'administrador' ? seguro(corpInvocar({accion:'salesforce_ultima_sync'})) : Promise.resolve({error:{message:'Enero: acceso administrativo requerido'}})
   ]);
   const nuevo = {}, cortes = {};
   if (!c.error) (c.data || []).forEach(r => { cortes[String(r.seccion || '').toLowerCase()] = r.actualizado_en; });
@@ -4185,7 +4187,10 @@ async function consultarFuentes(){
   if (l.error) nuevo.lecturas = { err:l.error, permiso:esPermiso(l.error) };
   else nuevo.lecturas = hb ? { ts:hb, info, fecha:ul?.fecha, consultado:Date.now() } : { sinMarca:true, info, fecha:ul?.fecha, consultado:Date.now() };
   const sf = s.error ? null : (s.data || [])[0];
-  nuevo.salesforce = s.error ? { err:s.error, permiso:esPermiso(s.error) } : (sf?.cargado_en ? { ts:sf.cargado_en } : { sinMarca:true, info:'sin cargas registradas' });
+  const fechasSF = [sf?.cargado_en, eneroSF.error ? null : eneroSF.ultima_actualizacion].filter(v => v && Number.isFinite(Date.parse(v)));
+  const ultimaSF = fechasSF.sort((a,b)=>Date.parse(b)-Date.parse(a))[0];
+  const detalleSF = 'Septiembre: ' + (s.error ? 'no verificable' : sf?.cargado_en ? horaCdmx(sf.cargado_en) : 'sin carga') + ' · Enero: ' + (eneroSF.error ? 'no verificable' : eneroSF.ultima_actualizacion ? horaCdmx(eneroSF.ultima_actualizacion) : 'sin carga');
+  nuevo.salesforce = ultimaSF ? {ts:ultimaSF,info:detalleSF} : (s.error && eneroSF.error ? {err:s.error,permiso:esPermiso(s.error),info:detalleSF} : {sinMarca:true,info:detalleSF});
   // Profesor Anfitrión: fecha del último registro de asistencia en su tabla «alumnos» (solo la fecha, sin datos de alumnos).
   const paR = await sb.rpc('monitor_pa_ultimo_registro').then(r => r, e => ({ error:e }));
   if (!paR.error && paR.data?.fecha) nuevo.pa = { ts: paR.data.fecha + 'T23:59:59-06:00', fechaPA: paR.data.fecha };
