@@ -1327,16 +1327,16 @@ tr.mp10-mio td{background:#f3faf8}
 <details class="corp2-det hidden" id="corpPadRes"><summary>Resultado de la importación</summary><div id="corpPadResB"></div></details>
 </section>
 <section class="panel corp2-card" id="corpInv" aria-labelledby="corpInvTit">
-<div class="corp2-h"><div><h3 id="corpInvTit">Invitaciones fotográficas · Enero 2027</h3><p class="sub">Alumnos sin fotografía válida del padrón de enero en Lottus ID. Los enlaces se entregan solo en el archivo generado.</p></div><span class="tag si">Solo administrador</span></div>
+<div class="corp2-h"><div><h3 id="corpInvTit">Invitaciones fotográficas · Enero 2027</h3><p class="sub">Alumnos sin fotografía válida del padrón de enero en Lottus ID. Los enlaces vigentes se reutilizan; los nuevos y vencidos se generan automáticamente.</p></div><span class="tag si">Solo administrador</span></div>
 <div class="corp2-fil corp2-fil3">
 <div class="f"><label for="corpInvMarca">Marca</label><select id="corpInvMarca"><option value="">Todas</option></select></div>
 <div class="f"><label for="corpInvPlantel">Plantel</label><select id="corpInvPlantel"><option value="">Todos</option></select></div>
 <div class="f"><label for="corpInvVig">Vigencia</label><select id="corpInvVig" disabled title="Política institucional: las invitaciones vencen a los 7 días"><option value="7" selected>7 días</option></select></div>
 </div>
 <div class="corp2-opts"><p class="note" style="margin:0">Se genera un enlace para <b>todos</b> los alumnos elegibles, tengan o no teléfono o correo. En el archivo, la columna «Contacto» indica el medio disponible de cada alumno.</p>
-<label><input type="checkbox" id="corpInvRegen"/> Regenerar también invitaciones vigentes (revoca la anterior)</label>
+<label><input type="checkbox" id="corpInvRegen"/> Migrar invitaciones históricas sin enlace recuperable (revoca solo esas invitaciones)</label>
 <input type="text" id="corpInvMotivo" class="hidden" maxlength="300" placeholder="Motivo de la regeneración (obligatorio, mínimo 10 caracteres)"/></div>
-<div class="corp2-acc"><button class="btn ghost" id="corpInvPrevia" type="button">Calcular vista previa</button><button class="btn" id="corpInvGenerar" type="button" disabled>Generar y descargar</button><button class="btn ghost" id="corpInvLista" type="button" disabled>Descargar listado sin enlaces</button></div>
+<div class="corp2-acc"><button class="btn ghost" id="corpInvPrevia" type="button">Calcular vista previa</button><button class="btn" id="corpInvGenerar" type="button" disabled>Generar y descargar</button><button class="btn ghost" id="corpInvLista" type="button" disabled hidden>Descargar listado sin enlaces</button></div>
 <div class="corp2-kpis hidden" id="corpInvKpis"></div>
 <div class="prog"><i id="corpInvBar"></i></div><div class="msg" id="corpInvMsg" role="status" aria-live="polite"></div>
 <details class="corp2-det hidden" id="corpInvDet"><summary>Desglose por marca y exclusiones</summary><div id="corpInvDetB"></div></details>
@@ -2012,12 +2012,11 @@ function corpInvPrioridad(dias,inicio){
  if((inicio!==null&&inicio<=30)||(dias!==null&&dias>=8))return ['MEDIA',inicio!==null&&inicio<=30?`Inicio en ${inicio} días`:`${dias} días sin fotografía`];
  return inicio===null?['POR CONFIRMAR','Sin fecha de inicio']:['NORMAL','Sin criterio de urgencia'];
 }
-function corpInvOmitir(f){const foto=String(f.estado_foto??'').toLowerCase(), inv=String(f.estado_invitacion??'').toLowerCase();if(/rechazad/.test(foto))return false;return /recibida|validada|foto válida|en revisi[oó]n|aprobada/.test(foto)||inv.startsWith('no_aplica');}
+function corpInvOmitir(f){if(f.tipo_comunicacion==='NO REQUIERE COMUNICACIÓN')return true;const foto=String(f.estado_foto??'').toLowerCase(), inv=String(f.estado_invitacion??'').toLowerCase();if(/rechazad/.test(foto))return false;return /recibida|validada|foto válida|en revisi[oó]n|aprobada/.test(foto)||inv.startsWith('no_aplica');}
 async function corpInvEnriquecer(filas, filtros){
- const mapa=new Map(); let aviso='';
- try{for(let offset=0;;offset+=500){let q=sb.from('v_ni_cobertura_fotografica').select('alumno_id,matricula,marca,fecha_ingreso_padron,dias_desde_ingreso,tipo_comunicacion').eq('periodo','2027-01').order('alumno_id').range(offset,offset+499);if(filtros.marca)q=q.eq('marca',filtros.marca);const {data,error}=await q;if(error)throw error;for(const row of data||[])mapa.set(corpInvClave(row),row);if((data||[]).length<500)break;}}catch(e){aviso='No se pudo consultar clasificación: '+e.message;}
+ const aviso='';
  const hoy=corpInvHoy(), orden={'CRÍTICA':0,'ALTA':1,'MEDIA':2,'NORMAL':3,'POR CONFIRMAR':4};
- const resultado=filas.filter(f=>!corpInvOmitir(f)&&String(f.enlace||'').trim()&&Date.parse(f.vence_en)>Date.now()).map(f=>{const v=mapa.get(corpInvClave(f))||{}, ingreso=v.fecha_ingreso_padron||f.fecha_ingreso_padron||'', dia=corpInvDia(ingreso), dias=dia===null?null:(hoy-dia)/86400000, ini=corpInvDia(f.fecha_inicio), rest=ini===null?null:(ini-hoy)/86400000;const tipo=/rechazad/i.test(f.estado_foto||'')?'CORRECCIÓN DE FOTOGRAFÍA':dias===null?'SIN CLASIFICACIÓN':dias<=2?'NUEVA INVITACIÓN':dias<=7?'RECORDATORIO':'RECORDATORIO PRIORITARIO';const [prioridad,motivo_prioridad]=corpInvPrioridad(dias,rest);return {...f,fecha_ingreso_padron:ingreso,dias_desde_ingreso:dias??'',tipo_comunicacion:tipo,dias_para_inicio:rest??'',prioridad,motivo_prioridad};}).sort((a,b)=>orden[a.prioridad]-orden[b.prioridad]||(Number(b.dias_desde_ingreso)||0)-(Number(a.dias_desde_ingreso)||0));
+ const resultado=filas.filter(f=>!corpInvOmitir(f)&&String(f.enlace||'').trim()&&Date.parse(f.vence_en)>Date.now()).map(f=>{const ingreso=f.fecha_ingreso_padron||'', dia=corpInvDia(ingreso), dias=dia===null?null:(hoy-dia)/86400000, ini=corpInvDia(f.fecha_inicio), rest=ini===null?null:(ini-hoy)/86400000;const tipo=f.tipo_comunicacion||'SIN CLASIFICACIÓN';const [prioridad,motivo_prioridad]=corpInvPrioridad(dias,rest);return {...f,fecha_ingreso_padron:ingreso,dias_desde_ingreso:f.dias_desde_ingreso??dias??'',tipo_comunicacion:tipo,dias_para_inicio:rest??'',prioridad,motivo_prioridad};}).sort((a,b)=>orden[a.prioridad]-orden[b.prioridad]||(Number(b.dias_desde_ingreso)||0)-(Number(a.dias_desde_ingreso)||0));
  return {filas:resultado,aviso};
 }
 function corpInvXlsx(filasX, nombre){
@@ -2043,8 +2042,8 @@ function corpInvPintar(){
     <p class="note">Vista previa del ${esc(new Date(corpInvPrevia.generado_en).toLocaleString('es-MX', { timeZone:'America/Mexico_City' }))}. Si pasa tiempo antes de generar, el servidor vuelve a calcular la elegibilidad al ejecutar.</p>`;
   $('#corpInvDet').classList.remove('hidden');
   const g = $('#corpInvGenerar');
-  g.disabled = !(regen ? r.elegibles : r.pendientes_captura) || (regen && $('#corpInvMotivo').value.trim().length < 10);
-  g.textContent = regen ? `Regenerar y descargar (hasta ${fmt(r.elegibles)})` : `Generar y descargar (hasta ${fmt(r.pendientes_captura)})`;
+  g.disabled = !r.elegibles || (regen && $('#corpInvMotivo').value.trim().length < 10);
+  g.textContent = `Generar base de comunicaciones (${fmt(r.elegibles)})`;
   $('#corpInvLista').disabled = false;
 }
 async function corpInvCalcular(){
@@ -2069,7 +2068,7 @@ async function corpInvGenerar(){
   const vig = Number($('#corpInvVig').value), omitir = false, msg = $('#corpInvMsg'), bar = $('#corpInvBar'), b = $('#corpInvGenerar');
   if (regen && motivo.length < 10) { msg.className = 'msg err'; msg.textContent = 'Escribe el motivo de la regeneración (mínimo 10 caracteres).'; return; }
   const alcance = `${f.marca || 'todas las marcas'}${f.plantel ? ' · ' + f.plantel : ''}`;
-  if (!confirm(`${regen ? 'REGENERAR' : 'Generar'} invitaciones de enero 2027 para ${alcance}, vigencia ${vig} días. Se incluyen todos los alumnos elegibles, con o sin teléfono.\n\n${regen ? 'Las invitaciones vigentes de los alumnos incluidos se revocarán y sus enlaces anteriores dejarán de funcionar.\n\n' : ''}Los enlaces solo aparecerán en el archivo que se descargará ahora; no podrán recuperarse después. ¿Continuar?`)) return;
+  if (!confirm(`Generar base de comunicaciones de enero 2027 para ${alcance}, vigencia ${vig} días. Se incluyen todos los alumnos elegibles, con o sin teléfono.\n\n${regen ? 'Solo las invitaciones históricas sin token cifrado se revocarán; sus enlaces anteriores dejarán de funcionar.\n\n' : ''}Los enlaces vigentes recuperables se conservan. Se generan los nuevos y vencidos. ¿Continuar?`)) return;
   b.disabled = true; $('#corpInvPrevia').disabled = true; msg.className = 'msg'; bar.style.width = '35%';
   msg.textContent = 'Generando invitaciones en Lottus ID… no cierres esta ventana.';
   const nombre = `invitaciones_enero2027_${(f.marca || 'todas').replace(/[^A-Za-z0-9]+/g, '_')}_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}.xlsx`;
@@ -2079,17 +2078,43 @@ async function corpInvGenerar(){
     bar.style.width = '100%';
     const enriquecido = await corpInvEnriquecer(res.filas || [], f);
     corpInvArchivo = { filas:enriquecido.filas, nombre }; if(enriquecido.filas.length) corpInvXlsx(enriquecido.filas, nombre);
-    msg.className = res.creadas ? 'msg' : 'msg err';
-    msg.textContent = res.creadas ? `${fmt(res.creadas)} invitaciones creadas${res.revocadas ? ` · ${fmt(res.revocadas)} revocadas por regeneración` : ''}. Archivo descargado: los enlaces están en la columna «Enlace de invitación» de las filas «nueva»${res.recortados ? `. Quedan ${fmt(res.recortados)} por el límite de la operación: vuelve a generar` : ''}.` : 'No se creó ninguna invitación: con estos filtros no hay alumnos elegibles sin invitación vigente. El archivo descargado no contiene enlaces.';
-    msg.textContent += ` Filas con enlace vigente: ${fmt(enriquecido.filas.length)}. ${enriquecido.aviso}`;
+    msg.className = 'msg';
+    msg.textContent = `${fmt(res.creadas)} creadas · ${fmt(res.reutilizadas||0)} reutilizadas · ${fmt(enriquecido.filas.length)} filas con enlace. ${res.recortados ? `Quedan ${fmt(res.recortados)} por límite de operación; vuelve a generar.` : ''}`;
     $('#corpInvResB').innerHTML = `<div class="tw"><table><tbody>
       <tr><td>Operación</td><td class="num">${esc(res.operacion_id)}</td></tr><tr><td>Invitaciones creadas</td><td class="num"><b>${fmt(res.creadas)}</b></td></tr>
       <tr><td>Revocadas por regeneración</td><td class="num">${fmt(res.revocadas)}</td></tr><tr><td>Vencidas cerradas</td><td class="num">${fmt(res.vencidas_cerradas)}</td></tr>
       <tr><td>Pendientes por límite de la operación</td><td class="num">${fmt(res.recortados)}</td></tr><tr><td>Vencen</td><td class="num">${esc(new Date(res.vence_en).toLocaleString('es-MX', { timeZone:'America/Mexico_City' }))}</td></tr></tbody></table></div>
-      <p class="note">El archivo contiene únicamente alumnos pendientes con enlaces generados y vigentes. Guarda el Excel para reutilizar los enlaces hasta su vencimiento. Los enlaces no se guardan en Supabase ni pueden recuperarse; resguárdalo y compártelo solo por canales institucionales.</p>
+      <p class="note">El archivo contiene únicamente alumnos pendientes con enlaces generados y vigentes. Guarda el Excel para reutilizar los enlaces hasta su vencimiento. Los enlaces vigentes se conservan cifrados en el servidor; resguarda el Excel y compártelo solo por canales institucionales.</p>
       <button class="btn ghost sm" type="button" id="corpInvRedes">Volver a descargar el archivo de esta sesión</button>`;
     $('#corpInvRes').classList.remove('hidden'); $('#corpInvRes').open = true;
     $('#corpInvRedes').onclick = () => corpInvArchivo && corpInvXlsx(corpInvArchivo.filas, corpInvArchivo.nombre);
+    const nuevosEnvio = enriquecido.filas.filter(f => f.tipo_comunicacion === 'NUEVA INVITACIÓN' && f.alumno_id && f.invitacion_hash);
+    if(nuevosEnvio.length){
+      const botonEnvio = document.createElement('button'); botonEnvio.type='button'; botonEnvio.className='btn ghost sm';
+      botonEnvio.textContent=`Confirmar primer envío (${fmt(nuevosEnvio.length)})`;
+      $('#corpInvResB').appendChild(botonEnvio);
+      const notaEnvio = document.createElement('p'); notaEnvio.className='note'; notaEnvio.textContent='Solo después de que Posventa confirme el envío. Puedes confirmar todos los nuevos de este Excel o indicar las matrículas realmente contactadas. Conserva esta sesión hasta confirmar.';
+      $('#corpInvResB').appendChild(notaEnvio);
+      botonEnvio.onclick=async()=>{
+        const entrada=prompt('Escribe TODOS si Posventa envió a todos los nuevos de este Excel, o indica únicamente las matrículas enviadas (separadas por coma, espacio o salto de línea).');
+        if(entrada===null||!entrada.trim())return;
+        const claves=new Set(entrada.trim().toUpperCase().split(/[\s,;]+/).filter(Boolean));
+        const todos=entrada.trim().toUpperCase()==='TODOS';
+        const seleccion=todos?nuevosEnvio:nuevosEnvio.filter(f=>claves.has(String(f.matricula).trim().toUpperCase()));
+        if(!seleccion.length||(!todos&&new Set(seleccion.map(f=>String(f.matricula).trim().toUpperCase())).size!==claves.size)){alert('Hay matrículas fuera de los nuevos de este Excel. No se registró nada.');return;}
+        if(!confirm(`¿Confirmas que Posventa ya envió la primera comunicación a ${seleccion.length} alumnos seleccionados? Se registrará la fecha actual de confirmación, sin cambiar enlaces.`))return;
+        botonEnvio.disabled=true;
+        try{
+          await corpAdminVerificado();
+          const r=await corpInvocar({accion:'invitaciones_confirmar_envio',confirmado:true,filas:seleccion.map(f=>({alumno_id:f.alumno_id,invitacion_hash:f.invitacion_hash}))});
+          for(const f of seleccion){const i=nuevosEnvio.indexOf(f);if(i>=0)nuevosEnvio.splice(i,1);}
+          notaEnvio.textContent=`${fmt(r.registrados)} envíos registrados · ${fmt(r.ya_registrados)} ya registrados · ${fmt(nuevosEnvio.length)} nuevos restantes de este archivo. La siguiente descarga reflejará la clasificación actualizada.`;
+          botonEnvio.textContent=`Confirmar primer envío (${fmt(nuevosEnvio.length)})`;
+        }catch(e){notaEnvio.textContent='No se completó la confirmación: '+e.message;}
+        finally{botonEnvio.disabled=!nuevosEnvio.length;}
+      };
+    }
+
     $('#corpInvRegen').checked = false; $('#corpInvMotivo').value = ''; $('#corpInvMotivo').classList.add('hidden');
     await corpInvCalcular();
   } catch(e) {
